@@ -11,6 +11,7 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 - `npm --prefix frontend test` für Unit-Tests mit `node --test`, ohne zusätzliche Abhängigkeit (#4)
 
 ### Changed
+- Mailversand läuft über den Taubenschlag (`TAUBENSCHLAG_URL`, `TAUBENSCHLAG_API_KEY`, optional `MAIL_FROM`) statt direkt über Resend. `RESEND_API_KEY` und `RESEND_FROM` entfallen, die Abhängigkeit `resend` ist entfernt. Die Mail enthält jetzt auch eine Text-Version, der Raum-Token dient als Idempotenz-Key (`room-<token>`), Zeilenumbrüche im Betreff werden entfernt.
 - Ausgaben akzeptieren nur noch Beträge mit höchstens 2 Nachkommastellen (sonst 400 `Ungültige Ausgabe`) (#3)
 - `share` in `/balances` ist jetzt der tatsächliche, auf Cent genaue Anteil jeder Person statt des ungerundeten Durchschnitts (#3)
 - API-Fehler im Frontend tragen die `error`-Meldung des Servers statt des rohen JSON-Texts (#4)
