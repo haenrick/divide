@@ -10,9 +10,9 @@ import { randomBytes, createHash, timingSafeEqual } from 'crypto'
 import { join, dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { config } from 'dotenv'
-import { Resend } from 'resend'
 import db, { cleanupExpiredRooms } from './db.js'
 import { validateConfig } from './config.js'
+import { sendMail, mailEnabled } from './mail.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 config({ path: resolve(__dirname, '../../.env') })
@@ -29,11 +29,8 @@ const MODE           = CONFIG.mode
 const JWT_SECRET     = CONFIG.jwtSecret
 const PORT          = Number(process.env.PORT ?? 3000)
 const APP_URL        = process.env.APP_URL        ?? 'https://divide-it.app'
-const RESEND_KEY     = process.env.RESEND_API_KEY
-const RESEND_FROM    = process.env.RESEND_FROM    ?? 'DIVIDE <noreply@divide-it.app>'
+const MAIL_FROM      = process.env.MAIL_FROM      ?? 'DIVIDE <noreply@divide-it.app>'
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD
-
-const resend = RESEND_KEY ? new Resend(RESEND_KEY) : null
 
 // Frontend und Backend laufen immer same-origin (Docker: gemeinsam ausgeliefert;
 // Dev: Vite-Proxy) — Cross-Origin-Zugriff ist nur nötig, wenn explizit eine
@@ -200,12 +197,13 @@ app.post('/api/rooms', async (c) => {
   ).run(name.trim(), token, expires_at)
   const activity = db.prepare('SELECT * FROM activities WHERE id = ?').get(result.lastInsertRowid)
 
-  if (typeof email === 'string' && email && resend) {
+  if (typeof email === 'string' && email && mailEnabled) {
     const url = `${APP_URL}/#/r/${token}`
-    resend.emails.send({
-      from: RESEND_FROM,
-      to: [email],
-      subject: `DIVIDE // ${name.trim()}`,
+    sendMail({
+      from: MAIL_FROM,
+      to: email,
+      subject: `DIVIDE // ${name.trim().replace(/[\r\n]+/g, ' ')}`,
+      text: `DIVIDE // dein link zur gruppe\n\n${name.trim()}\n${url}\n\n// gruppe wird nach 30 tagen automatisch gelöscht`,
       html: `<div style="background:#000;color:#00ff88;font-family:monospace;padding:32px;max-width:480px">
         <div style="font-size:24px;font-weight:700;letter-spacing:0.2em;margin-bottom:24px">DIVIDE_</div>
         <div style="color:#aaa;margin-bottom:8px">// dein link zur gruppe</div>
@@ -214,7 +212,8 @@ app.post('/api/rooms', async (c) => {
         <div style="color:#333;font-size:11px;letter-spacing:1px">${url}</div>
         <div style="color:#222;font-size:10px;margin-top:24px;letter-spacing:1px">// gruppe wird nach 30 tagen automatisch gelöscht</div>
       </div>`,
-    }).catch(() => {}) // Email-Fehler sind nicht kritisch
+      idempotencyKey: `room-${token}`,
+    }).catch((error) => console.error('Mailversand fehlgeschlagen:', error instanceof Error ? error.message : error)) // nicht kritisch
   }
 
   return c.json(activity, 201)
