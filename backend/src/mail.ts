@@ -9,6 +9,22 @@ const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 
 export const mailEnabled = Boolean(URL_BASE && API_KEY)
 
+// Beschreibt den Zustand der Mail-Konfiguration für das Startup-Log. Eine leere
+// oder halb gesetzte Konfiguration (z. B. `TAUBENSCHLAG_API_KEY=` ohne Wert)
+// schaltet den Versand sonst stillschweigend ab.
+export function mailConfigStatus(env: Record<string, string | undefined>): { level: 'info' | 'warn'; message: string } {
+  const url = env.TAUBENSCHLAG_URL
+  const key = env.TAUBENSCHLAG_API_KEY
+  if (url && key) return { level: 'info', message: `Mailversand aktiv (${new URL(url).host})` }
+  if (url === undefined && key === undefined) return { level: 'info', message: 'Mailversand deaktiviert (TAUBENSCHLAG_URL und TAUBENSCHLAG_API_KEY nicht gesetzt)' }
+
+  const missing = [!url && 'TAUBENSCHLAG_URL', !key && 'TAUBENSCHLAG_API_KEY'].filter(Boolean).join(' und ')
+  return { level: 'warn', message: `Mailversand deaktiviert: ${missing} ist leer oder fehlt – Konfiguration in .env prüfen` }
+}
+
+const status = mailConfigStatus(process.env)
+if (process.env.NODE_ENV !== 'test') console[status.level === 'warn' ? 'warn' : 'log'](`[DIVIDE] ${status.message}`)
+
 if (mailEnabled && !URL_BASE!.startsWith('https://') && !LOCAL_HOSTS.includes(new URL(URL_BASE!).hostname)) {
   console.warn(`Taubenschlag: ${URL_BASE} ist nicht https, der API-Key würde unverschlüsselt übertragen`)
 }
