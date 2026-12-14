@@ -7,6 +7,9 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- Vite auf 8.4.3 angehoben (vorher 8.0.1), schließt CVE-2026-140097 im Vite-Dev-Server
+
 ### Added
 - `npm --prefix frontend test` für Unit-Tests mit `node --test`, ohne zusätzliche Abhängigkeit (#4)
 
