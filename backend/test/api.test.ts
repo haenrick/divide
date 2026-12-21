@@ -173,6 +173,35 @@ test('Admin-Login: falsches Passwort 401, richtiges 200, Rate-Limit greift', asy
   assert.equal((await call('/api/admin/login', json({ password: 'nope' }, { 'x-forwarded-for': '198.51.100.1' }))).status, 401)
 })
 
+test('Namen: höchstens 100 Zeichen für Gruppen und Teilnehmer', async () => {
+  const ip = { 'x-forwarded-for': '198.51.100.20' }
+  const room = await call('/api/rooms', json({ name: ` ${'x'.repeat(100)} ` }, ip))
+  assert.equal(room.status, 201)
+  const { id, room_token, name } = await room.json() as { id: number; room_token: string; name: string }
+  assert.equal(name, 'x'.repeat(100))
+  const targets: Array<[string, Record<string, string>]> = [
+    ['/api/rooms', ip],
+    [`/api/activities/${id}/participants`, { 'X-Room-Token': room_token }],
+  ]
+  for (const [path, h] of targets) {
+    const r = await call(path, json({ name: 'x'.repeat(101) }, h))
+    assert.equal(r.status, 400, path)
+    assert.deepEqual(await r.json(), { error: 'Name ist zu lang (höchstens 100 Zeichen)' })
+  }
+})
+
+test('Admin-Cookie ist nur bei HTTPS Secure', async () => {
+  const login = async (h: Record<string, string>) => {
+    const r = await call('/api/admin/login', json({ password: 'admin-pw' }, { 'x-forwarded-for': '198.51.100.21', ...h }))
+    assert.equal(r.status, 200)
+    return r.headers.get('set-cookie') ?? ''
+  }
+  assert.match(await login({ 'x-forwarded-proto': 'https' }), /; Secure/)
+  const plain = await login({})
+  assert.match(plain, /HttpOnly/)
+  assert.doesNotMatch(plain, /; Secure/)
+})
+
 test('Admin-Endpunkte ohne Cookie sind gesperrt', async () => {
   assert.equal((await call('/api/admin/activities')).status, 401)
 })

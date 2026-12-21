@@ -112,6 +112,7 @@
       <input
         type="text"
         bind:value={newParticipant}
+        maxlength="100"
         placeholder="Name"
         onkeydown={(e) => e.key === 'Enter' && addParticipant()}
       />

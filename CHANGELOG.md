@@ -8,6 +8,9 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 ## [Unreleased]
 
 ### Security
+- Hono auf 4.13.27 angehoben (GHSA-h7mg-cq63-vhpq u. a.)
+- Namen von Gruppen und Teilnehmern sind auf 100 Zeichen begrenzt (sonst 400), vorher war die Länge unbegrenzt
+- Login-Cookies tragen bei HTTPS das Attribut `Secure`; ohne TLS bleibt der Login im Heimnetz möglich
 - Vite auf 8.4.3 angehoben (vorher 8.0.1), schließt CVE-2026-140097 im Vite-Dev-Server
 
 ### Added

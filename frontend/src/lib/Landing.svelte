@@ -71,6 +71,7 @@
       <input
         type="text"
         bind:value={name}
+        maxlength="100"
         onkeydown={onKeydown}
         placeholder="z.B. Berlin-Trip"
         disabled={loading}

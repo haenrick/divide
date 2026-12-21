@@ -78,6 +78,23 @@ function isValidAmount(x: unknown): x is number {
   return typeof x === 'number' && Number.isFinite(x) && x > 0 && x < 1e9 && Math.round(x * 100) / 100 === x
 }
 
+// Name von Gruppe oder Teilnehmer: getrimmt, nicht leer, höchstens MAX_NAME_LENGTH Zeichen
+const MAX_NAME_LENGTH = 100
+
+function parseName(x: unknown): { name: string } | { error: string } {
+  const name = typeof x === 'string' ? x.trim() : ''
+  if (!name) return { error: 'Name fehlt' }
+  if (name.length > MAX_NAME_LENGTH) return { error: `Name ist zu lang (höchstens ${MAX_NAME_LENGTH} Zeichen)` }
+  return { name }
+}
+
+// Secure nur bei HTTPS (direkt oder laut Proxy): selfhosted läuft teils ohne TLS
+// im Heimnetz, dort würde der Browser ein Secure-Cookie verwerfen.
+function isHttps(c: Context) {
+  const proto = c.req.header('x-forwarded-proto')?.split(',').pop()?.trim()
+  return (proto ?? new URL(c.req.url).protocol.replace(':', '')) === 'https'
+}
+
 // Body als JSON-Objekt lesen; ungültiges JSON, leerer Body oder Nicht-Objekte → null
 async function readJsonObject(c: Context): Promise<Record<string, unknown> | null> {
   const body: unknown = await c.req.json().catch(() => null)
@@ -110,7 +127,7 @@ if (CONFIG.mode === 'selfhosted') {
     const { password } = await c.req.json().catch(() => ({ password: '' }))
     if (!safeEqual(password, PASSWORD)) return c.json({ error: 'Falsches Passwort' }, 401)
     const token = await sign({ sub: 'user', exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30 }, USER_SECRET)
-    setCookie(c, 'token', token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30 })
+    setCookie(c, 'token', token, { httpOnly: true, secure: isHttps(c), sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30 })
     return c.json({ ok: true })
   })
 
@@ -141,7 +158,7 @@ app.post('/api/admin/login', async (c) => {
   const { password } = await c.req.json().catch(() => ({ password: '' }))
   if (!safeEqual(password, ADMIN_PASSWORD)) return c.json({ error: 'Falsches Passwort' }, 401)
   const token = await sign({ sub: 'admin', exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12 }, JWT_SECRET)
-  setCookie(c, 'admin_token', token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 12 })
+  setCookie(c, 'admin_token', token, { httpOnly: true, secure: isHttps(c), sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 12 })
   return c.json({ ok: true })
 })
 
@@ -188,13 +205,15 @@ app.delete('/api/admin/activities/:id', (c) => {
 app.post('/api/rooms', async (c) => {
   const body = await readJsonObject(c)
   if (!body) return c.json({ error: 'Ungültiger JSON-Body' }, 400)
-  const { name, email } = body
-  if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'Name fehlt' }, 400)
+  const parsed = parseName(body.name)
+  if ('error' in parsed) return c.json({ error: parsed.error }, 400)
+  const { name } = parsed
+  const { email } = body
   const token = randomBytes(8).toString('hex')
   const expires_at = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19)
   const result = db.prepare(
     'INSERT INTO activities (name, room_token, expires_at) VALUES (?, ?, ?)'
-  ).run(name.trim(), token, expires_at)
+  ).run(name, token, expires_at)
   const activity = db.prepare('SELECT * FROM activities WHERE id = ?').get(result.lastInsertRowid)
 
   if (typeof email === 'string' && email && mailEnabled) {
@@ -202,12 +221,12 @@ app.post('/api/rooms', async (c) => {
     sendMail({
       from: MAIL_FROM,
       to: email,
-      subject: `DIVIDE // ${name.trim().replace(/[\r\n]+/g, ' ')}`,
-      text: `DIVIDE // dein link zur gruppe\n\n${name.trim()}\n${url}\n\n// gruppe wird nach 30 tagen automatisch gelöscht`,
+      subject: `DIVIDE // ${name.replace(/[\r\n]+/g, ' ')}`,
+      text: `DIVIDE // dein link zur gruppe\n\n${name}\n${url}\n\n// gruppe wird nach 30 tagen automatisch gelöscht`,
       html: `<div style="background:#000;color:#00ff88;font-family:monospace;padding:32px;max-width:480px">
         <div style="font-size:24px;font-weight:700;letter-spacing:0.2em;margin-bottom:24px">DIVIDE_</div>
         <div style="color:#aaa;margin-bottom:8px">// dein link zur gruppe</div>
-        <div style="color:#00ff88;font-size:18px;font-weight:700;margin-bottom:24px">${escapeHtml(name.trim())}</div>
+        <div style="color:#00ff88;font-size:18px;font-weight:700;margin-bottom:24px">${escapeHtml(name)}</div>
         <a href="${url}" style="display:block;background:#00ff88;color:#000;text-decoration:none;padding:12px 20px;font-weight:700;letter-spacing:2px;margin-bottom:24px">&gt; gruppe öffnen</a>
         <div style="color:#333;font-size:11px;letter-spacing:1px">${url}</div>
         <div style="color:#222;font-size:10px;margin-top:24px;letter-spacing:1px">// gruppe wird nach 30 tagen automatisch gelöscht</div>
@@ -277,9 +296,10 @@ app.post('/api/activities', async (c) => {
   if (MODE === 'saas') return c.json({ error: 'Nicht verfügbar, nutze /api/rooms' }, 403)
   const body = await readJsonObject(c)
   if (!body) return c.json({ error: 'Ungültiger JSON-Body' }, 400)
-  const { name } = body
-  if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'Name fehlt' }, 400)
-  const result = db.prepare('INSERT INTO activities (name) VALUES (?)').run(name.trim())
+  const parsed = parseName(body.name)
+  if ('error' in parsed) return c.json({ error: parsed.error }, 400)
+  const { name } = parsed
+  const result = db.prepare('INSERT INTO activities (name) VALUES (?)').run(name)
   const activity = db.prepare('SELECT * FROM activities WHERE id = ?').get(result.lastInsertRowid)
   return c.json(activity, 201)
 })
@@ -301,9 +321,10 @@ app.post('/api/activities/:id/participants', async (c) => {
   const activity_id = Number(c.req.param('id'))
   const body = await readJsonObject(c)
   if (!body) return c.json({ error: 'Ungültiger JSON-Body' }, 400)
-  const { name } = body
-  if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'Name fehlt' }, 400)
-  const result = db.prepare('INSERT INTO participants (activity_id, name) VALUES (?, ?)').run(activity_id, name.trim())
+  const parsed = parseName(body.name)
+  if ('error' in parsed) return c.json({ error: parsed.error }, 400)
+  const { name } = parsed
+  const result = db.prepare('INSERT INTO participants (activity_id, name) VALUES (?, ?)').run(activity_id, name)
   return c.json(db.prepare('SELECT * FROM participants WHERE id = ?').get(result.lastInsertRowid), 201)
 })
 

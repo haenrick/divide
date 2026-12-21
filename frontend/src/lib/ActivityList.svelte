@@ -45,6 +45,7 @@
       <input
         type="text"
         bind:value={newName}
+        maxlength="100"
         placeholder="z.B. Ausflug Berlin"
         onkeydown={(e) => e.key === 'Enter' && create()}
       />
