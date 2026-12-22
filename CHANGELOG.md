@@ -8,6 +8,7 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 ## [Unreleased]
 
 ### Security
+- Security-Header für API und Frontend: Content-Security-Policy (Skripte nur von der eigenen Adresse, im saas-Modus zusätzlich Umami), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. HSTS nur bei HTTPS, ohne `includeSubDomains`
 - Der Container läuft als Benutzer `node` (UID 1000) statt als root. Bestehende Volumes werden beim Start automatisch übergeben, `docker compose pull && docker compose up -d` genügt. Ist das nicht möglich (z. B. NFS mit `root_squash`), läuft DIVIDE mit einer Warnung weiter als root. Ein gesetztes `user:` wird respektiert
 - Mails mit dem Gruppenlink enthalten den Gruppennamen nicht mehr, der Betreff ist fest. Vorher konnte jeder ohne Login eigenen Text an fremde Adressen schicken
 - `email` in `POST /api/rooms` wird geprüft: genau eine Adresse, höchstens 254 Zeichen, sonst 400 ohne neue Gruppe

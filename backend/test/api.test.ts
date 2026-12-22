@@ -205,3 +205,42 @@ test('Admin-Cookie ist nur bei HTTPS Secure', async () => {
 test('Admin-Endpunkte ohne Cookie sind gesperrt', async () => {
   assert.equal((await call('/api/admin/activities')).status, 401)
 })
+
+function assertSecurityHeaders(r: Response, where: string) {
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff', where)
+  assert.equal(r.headers.get('x-frame-options'), 'DENY', where)
+  assert.equal(r.headers.get('referrer-policy'), 'no-referrer', where)
+  const csp = r.headers.get('content-security-policy') ?? ''
+  for (const d of ["default-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'",
+    "form-action 'self'", "img-src 'self' data:", "style-src 'self' 'unsafe-inline'"]) {
+    assert.ok(csp.split('; ').includes(d), `${where}: ${d}`)
+  }
+  assert.doesNotMatch(csp, /unsafe-eval|upgrade-insecure-requests|script-src[^;]*unsafe-inline/, where)
+  return csp.split('; ')
+}
+
+test('Security-Header auf API-, Datei- und Fehlerantworten, Umami im saas-Modus erlaubt', async () => {
+  const ip = { 'x-forwarded-for': '198.51.100.30' }
+  const cases: Array<[number, Response]> = [
+    [200, await call('/api/config')],
+    [404, await call('/gibt-es-nicht')],
+    [400, await call('/api/rooms', json({ name: '' }, ip))],
+    [401, await call('/api/admin/activities')],
+  ]
+  for (const [status, r] of cases) {
+    assert.equal(r.status, status)
+    const csp = assertSecurityHeaders(r, String(status))
+    assert.ok(csp.includes("script-src 'self' https://umami.divide-it.app"))
+    assert.ok(csp.includes("connect-src 'self' https://umami.divide-it.app"))
+  }
+  let limited = await call('/api/rooms', json({ name: '' }, ip))
+  for (let i = 0; i < 25 && limited.status !== 429; i++) limited = await call('/api/rooms', json({ name: '' }, ip))
+  assert.equal(limited.status, 429)
+  assertSecurityHeaders(limited, '429')
+})
+
+test('HSTS nur bei HTTPS, ohne includeSubDomains und preload', async () => {
+  assert.equal((await call('/api/config')).headers.get('strict-transport-security'), null)
+  const r = await call('/api/config', { headers: { 'x-forwarded-proto': 'https' } })
+  assert.equal(r.headers.get('strict-transport-security'), 'max-age=15552000')
+})

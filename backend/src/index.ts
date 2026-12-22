@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Context, Next } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
+import { secureHeaders } from 'hono/secure-headers'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { setCookie, getCookie, deleteCookie } from 'hono/cookie'
 import { sign, verify } from 'hono/jwt'
@@ -111,7 +112,31 @@ async function readJsonObject(c: Context): Promise<Record<string, unknown> | nul
   return body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
 }
 
+// Security-Header für API, statische Dateien und Fehlerantworten. Umami nur im
+// saas-Modus, selfhosted lädt nichts von außen. Bewusst ohne
+// upgrade-insecure-requests und HSTS nur bei HTTPS: selfhosted läuft teils ohne TLS.
+const UMAMI = MODE === 'saas' ? ['https://umami.divide-it.app'] : []
+const securityHeaders = (strictTransportSecurity: string | false) => secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"],
+    objectSrc: ["'none'"],
+    baseUri: ["'self'"],
+    frameAncestors: ["'none'"],
+    formAction: ["'self'"],
+    imgSrc: ["'self'", 'data:'],
+    styleSrc: ["'self'", "'unsafe-inline'"],
+    scriptSrc: ["'self'", ...UMAMI],
+    connectSrc: ["'self'", ...UMAMI],
+  },
+  referrerPolicy: 'no-referrer',
+  xFrameOptions: 'DENY',
+  strictTransportSecurity,
+})
+const headersHttp = securityHeaders(false)
+const headersHttps = securityHeaders('max-age=15552000')
+
 const app = new Hono()
+app.use('*', (c, next) => (isHttps(c) ? headersHttps : headersHttp)(c, next))
 app.use('/api/login', rateLimit('login', 10, 3 * 60_000))
 app.use('/api/admin/login', rateLimit('admin-login', 10, 3 * 60_000))
 app.post('/api/rooms', rateLimit('rooms', 20, 60 * 60_000))

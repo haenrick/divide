@@ -53,3 +53,28 @@ test('selfhosted: Login-Cookie nur bei HTTPS Secure, Gruppenname höchstens 100 
   })
   assert.equal(long.status, 400)
 })
+
+function assertSecurityHeaders(r: Response, where: string) {
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff', where)
+  assert.equal(r.headers.get('x-frame-options'), 'DENY', where)
+  assert.equal(r.headers.get('referrer-policy'), 'no-referrer', where)
+  const csp = r.headers.get('content-security-policy') ?? ''
+  for (const d of ["default-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'",
+    "form-action 'self'", "img-src 'self' data:", "style-src 'self' 'unsafe-inline'"]) {
+    assert.ok(csp.split('; ').includes(d), `${where}: ${d}`)
+  }
+  assert.doesNotMatch(csp, /unsafe-eval|upgrade-insecure-requests|script-src[^;]*unsafe-inline/, where)
+  return csp.split('; ')
+}
+
+test('selfhosted: Security-Header ohne Umami, HSTS nur bei HTTPS', async () => {
+  for (const path of ['/api/config', '/api/activities', '/gibt-es-nicht']) {
+    const r = await app.request(path)
+    const csp = assertSecurityHeaders(r, path)
+    assert.ok(csp.includes("script-src 'self'") && csp.includes("connect-src 'self'"))
+    assert.ok(!csp.join().includes('umami'))
+    assert.equal(r.headers.get('strict-transport-security'), null)
+  }
+  const https = await app.request('/api/config', { headers: { 'x-forwarded-proto': 'https' } })
+  assert.equal(https.headers.get('strict-transport-security'), 'max-age=15552000')
+})
