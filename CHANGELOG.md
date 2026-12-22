@@ -8,6 +8,7 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 ## [Unreleased]
 
 ### Security
+- Der Container läuft als Benutzer `node` (UID 1000) statt als root. Bestehende Volumes werden beim Start automatisch übergeben, `docker compose pull && docker compose up -d` genügt. Ist das nicht möglich (z. B. NFS mit `root_squash`), läuft DIVIDE mit einer Warnung weiter als root. Ein gesetztes `user:` wird respektiert
 - Mails mit dem Gruppenlink enthalten den Gruppennamen nicht mehr, der Betreff ist fest. Vorher konnte jeder ohne Login eigenen Text an fremde Adressen schicken
 - `email` in `POST /api/rooms` wird geprüft: genau eine Adresse, höchstens 254 Zeichen, sonst 400 ohne neue Gruppe
 - Mail-Limits: 5 pro Stunde und IP, 3 pro 24 h und Empfänger, 100 pro 24 h insgesamt. Darüber wird die Gruppe ohne Mail angelegt
@@ -22,6 +23,7 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 - `npm --prefix frontend test` für Unit-Tests mit `node --test`, ohne zusätzliche Abhängigkeit (#4)
 
 ### Changed
+- `docker stop` beendet laufende Anfragen und schließt die Datenbank sauber
 - Beim Start steht im Log, ob der Mailversand aktiv ist. Ist `TAUBENSCHLAG_URL` oder `TAUBENSCHLAG_API_KEY` leer oder fehlt einer der beiden, gibt es eine Warnung statt eines stillen Abschaltens.
 - Mailversand läuft über den Taubenschlag (`TAUBENSCHLAG_URL`, `TAUBENSCHLAG_API_KEY`, optional `MAIL_FROM`) statt direkt über Resend. `RESEND_API_KEY` und `RESEND_FROM` entfallen, die Abhängigkeit `resend` ist entfernt. Die Mail enthält jetzt auch eine Text-Version, der Raum-Token dient als Idempotenz-Key (`room-<token>`), Zeilenumbrüche im Betreff werden entfernt.
 - Ausgaben akzeptieren nur noch Beträge mit höchstens 2 Nachkommastellen (sonst 400 `Ungültige Ausgabe`) (#3)

@@ -441,7 +441,16 @@ app.use('/*', serveStatic({ root: join(__dirname, '../../frontend/dist') }))
 export default app
 
 if (process.env.NODE_ENV !== 'test') {
-  serve({ fetch: app.fetch, port: PORT }, () => {
+  const server = serve({ fetch: app.fetch, port: PORT }, () => {
     console.log(`[DIVIDE] Server running on http://localhost:${PORT} (mode: ${MODE})`)
   })
+
+  // `docker stop`: laufende Anfragen beenden, dann die Datenbank sauber schließen
+  const shutdown = () => {
+    const close = () => { db.close(); process.exit(0) }
+    server.close(close)
+    setTimeout(close, 5000).unref()
+  }
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
 }
