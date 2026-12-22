@@ -81,6 +81,8 @@
     script.defer = true
     script.src = 'https://umami.divide-it.app/script.js'
     script.dataset.websiteId = '2696df06-4443-492f-b411-b617a2caabda'
+    // Der Hash enthält den Room-Token und damit den Zugang zur Gruppe
+    script.dataset.excludeHash = 'true'
     document.head.appendChild(script)
   }
 
