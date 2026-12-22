@@ -44,7 +44,17 @@
     return match ? match[1] : null
   }
 
+  // Token der Gruppe, deren Link nicht per Mail rausging. Am Token festgemacht,
+  // weil der hashchange nach dem Anlegen die Gruppe gleich noch einmal lädt.
+  let mailNotSentFor = $state<string | null>(null)
+
+  function openCreatedRoom(activity: Activity, mailNotSent = false) {
+    mailNotSentFor = mailNotSent ? activity.room_token ?? null : null
+    selectRoom(activity)
+  }
+
   function selectRoom(activity: Activity | null) {
+    if (activity?.room_token !== mailNotSentFor) mailNotSentFor = null
     selected = activity
     setRoomToken(activity?.room_token ?? null)
   }
@@ -104,10 +114,11 @@
   {#if selected}
     <ActivityDetail
       activity={selected}
+      mailNotSent={mailNotSentFor !== null}
       onBack={() => { window.location.hash = ''; selectRoom(null) }}
     />
   {:else}
-    <Landing onRoom={selectRoom} />
+    <Landing onRoom={openCreatedRoom} />
   {/if}
 
 <!-- ─── Selfhosted Mode ────────────────────────────────────────────────── -->

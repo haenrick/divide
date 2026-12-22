@@ -1,34 +1,31 @@
 <script lang="ts">
-  import { api, type Activity } from './api'
+  import { api, ApiError, type Activity } from './api'
   import { saveRoom, getRecentRooms, removeRoom, type SavedRoom } from './rooms'
   import { version } from '../../package.json'
 
-  let { onRoom }: { onRoom: (activity: Activity) => void } = $props()
+  let { onRoom }: { onRoom: (activity: Activity, mailNotSent?: boolean) => void } = $props()
 
   let name     = $state('')
   let email    = $state('')
   let loading  = $state(false)
   let error    = $state('')
-  let emailSent = $state(false)
   let recent   = $state<SavedRoom[]>(getRecentRooms())
 
   async function create() {
     if (!name.trim()) return
     loading = true
     error = ''
-    emailSent = false
     try {
       const activity = await api.rooms.create(name.trim(), email.trim() || undefined)
       saveRoom(activity.room_token!, activity.name)
-      if (email.trim()) {
-        emailSent = true
+      if (activity.mail_queued) {
         window.umami?.track('email-gesendet')
       }
       window.umami?.track('gruppe-erstellt')
       window.location.hash = `/r/${activity.room_token}`
-      onRoom(activity)
-    } catch {
-      error = 'Fehler beim Erstellen. Bitte nochmal versuchen.'
+      onRoom(activity, Boolean(email.trim()) && !activity.mail_queued)
+    } catch (err) {
+      error = err instanceof ApiError && err.status === 400 ? err.message : 'Fehler beim Erstellen. Bitte nochmal versuchen.'
     } finally {
       loading = false
     }
@@ -87,6 +84,7 @@
         class="email-input"
         type="email"
         bind:value={email}
+        maxlength="254"
         onkeydown={onKeydown}
         placeholder="email für link-zusendung (optional)"
         disabled={loading}

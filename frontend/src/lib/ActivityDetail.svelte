@@ -2,7 +2,7 @@
   import { api, type Activity, type Participant, type Expense, type Balances } from './api'
   import { parseAmount } from './amount'
 
-  let { activity, onBack }: { activity: Activity; onBack: () => void } = $props()
+  let { activity, mailNotSent = false, onBack }: { activity: Activity; mailNotSent?: boolean; onBack: () => void } = $props()
 
   let participants = $state<Participant[]>([])
   let expenses = $state<Expense[]>([])
@@ -104,6 +104,10 @@
       </button>
     {/if}
   </div>
+
+  {#if mailNotSent}
+    <div class="error" role="alert">[!] Mail nicht gesendet, bitte Link kopieren</div>
+  {/if}
 
   <!-- Participants -->
   <section class="card">

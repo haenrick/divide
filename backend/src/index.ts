@@ -13,6 +13,7 @@ import { config } from 'dotenv'
 import db, { cleanupExpiredRooms } from './db.js'
 import { validateConfig } from './config.js'
 import { sendMail, mailEnabled } from './mail.js'
+import { ipKey, takeMailSlot } from './ratelimit.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 config({ path: resolve(__dirname, '../../.env') })
@@ -46,15 +47,11 @@ function safeEqual(a: string, b: string) {
   return timingSafeEqual(ha, hb)
 }
 
-function escapeHtml(s: string) {
-  return s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!))
-}
-
 // Einfaches In-Memory-Rate-Limit (ein Prozess). Hinter einem Reverse-Proxy zählt
 // der letzte X-Forwarded-For-Eintrag, den der Proxy selbst angehängt hat.
 function clientIp(c: Context) {
   const xff = c.req.header('x-forwarded-for')
-  return xff ? xff.split(',').pop()!.trim() : 'local'
+  return xff ? ipKey(xff.split(',').pop()!) : 'local'
 }
 
 function rateLimit(name: string, limit: number, windowMs: number) {
@@ -86,6 +83,19 @@ function parseName(x: unknown): { name: string } | { error: string } {
   if (!name) return { error: 'Name fehlt' }
   if (name.length > MAX_NAME_LENGTH) return { error: `Name ist zu lang (höchstens ${MAX_NAME_LENGTH} Zeichen)` }
   return { name }
+}
+
+// Optionale Mailadresse: genau eine, ohne Trenn- und Steuerzeichen, damit der
+// Mail-Hub nie mehrere Empfänger oder Anzeigenamen herausliest. Leer → null.
+const MAX_EMAIL_LENGTH = 254
+const EMAIL_RE = /^[^\s@,;:<>()[\]\\"\p{C}\p{Z}]+@(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+$/u
+
+function parseEmail(x: unknown): { email: string | null } | { error: string } {
+  if (x === undefined || x === null) return { email: null }
+  const email = typeof x === 'string' ? x.trim() : null
+  if (email === '') return { email: null }
+  if (email === null || email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) return { error: 'Ungültige E-Mail-Adresse' }
+  return { email }
 }
 
 // Secure nur bei HTTPS (direkt oder laut Proxy): selfhosted läuft teils ohne TLS
@@ -208,7 +218,9 @@ app.post('/api/rooms', async (c) => {
   const parsed = parseName(body.name)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   const { name } = parsed
-  const { email } = body
+  const parsedEmail = parseEmail(body.email)
+  if ('error' in parsedEmail) return c.json({ error: parsedEmail.error }, 400)
+  const { email } = parsedEmail
   const token = randomBytes(8).toString('hex')
   const expires_at = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19)
   const result = db.prepare(
@@ -216,26 +228,32 @@ app.post('/api/rooms', async (c) => {
   ).run(name, token, expires_at)
   const activity = db.prepare('SELECT * FROM activities WHERE id = ?').get(result.lastInsertRowid)
 
-  if (typeof email === 'string' && email && mailEnabled) {
+  let mailQueued = false
+  const limitReached = email && mailEnabled ? takeMailSlot(clientIp(c), email) : null
+  if (limitReached) console.warn(`[DIVIDE] Mail-Limit erreicht (${limitReached}), Gruppe ohne Mail angelegt`)
+  if (email && mailEnabled && !limitReached) {
+    mailQueued = true
     const url = `${APP_URL}/#/r/${token}`
     sendMail({
       from: MAIL_FROM,
       to: email,
-      subject: `DIVIDE // ${name.replace(/[\r\n]+/g, ' ')}`,
-      text: `DIVIDE // dein link zur gruppe\n\n${name}\n${url}\n\n// gruppe wird nach 30 tagen automatisch gelöscht`,
+      // Der Gruppenname gehört nicht in die Mail: Sonst könnte jeder ohne Login
+      // eigenen Text an fremde Adressen schicken.
+      subject: 'DIVIDE // dein link zur gruppe',
+      text: `DIVIDE // dein link zur gruppe\n\n${url}\n\n// gruppe wird nach 30 tagen automatisch gelöscht\n\nDu hast das nicht angefordert? Dann ignoriere diese Mail.`,
       html: `<div style="background:#000;color:#00ff88;font-family:monospace;padding:32px;max-width:480px">
         <div style="font-size:24px;font-weight:700;letter-spacing:0.2em;margin-bottom:24px">DIVIDE_</div>
-        <div style="color:#aaa;margin-bottom:8px">// dein link zur gruppe</div>
-        <div style="color:#00ff88;font-size:18px;font-weight:700;margin-bottom:24px">${escapeHtml(name)}</div>
+        <div style="color:#aaa;margin-bottom:24px">// dein link zur gruppe</div>
         <a href="${url}" style="display:block;background:#00ff88;color:#000;text-decoration:none;padding:12px 20px;font-weight:700;letter-spacing:2px;margin-bottom:24px">&gt; gruppe öffnen</a>
         <div style="color:#333;font-size:11px;letter-spacing:1px">${url}</div>
         <div style="color:#222;font-size:10px;margin-top:24px;letter-spacing:1px">// gruppe wird nach 30 tagen automatisch gelöscht</div>
+        <div style="color:#888;font-size:11px;margin-top:24px">Du hast das nicht angefordert? Dann ignoriere diese Mail.</div>
       </div>`,
       idempotencyKey: `room-${token}`,
     }).catch((error) => console.error('Mailversand fehlgeschlagen:', error instanceof Error ? error.message : error)) // nicht kritisch
   }
 
-  return c.json(activity, 201)
+  return c.json({ ...(activity as object), mail_queued: mailQueued }, 201)
 })
 
 app.get('/api/rooms/:token', (c) => {

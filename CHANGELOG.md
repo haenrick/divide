@@ -8,12 +8,17 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 ## [Unreleased]
 
 ### Security
+- Mails mit dem Gruppenlink enthalten den Gruppennamen nicht mehr, der Betreff ist fest. Vorher konnte jeder ohne Login eigenen Text an fremde Adressen schicken
+- `email` in `POST /api/rooms` wird geprüft: genau eine Adresse, höchstens 254 Zeichen, sonst 400 ohne neue Gruppe
+- Mail-Limits: 5 pro Stunde und IP, 3 pro 24 h und Empfänger, 100 pro 24 h insgesamt. Darüber wird die Gruppe ohne Mail angelegt
+- Alle Rate-Limits fassen IPv6-Adressen zum /64-Netz zusammen, IPv4-mapped Adressen zählen als IPv4
 - Hono auf 4.13.27 angehoben (GHSA-h7mg-cq63-vhpq u. a.)
 - Namen von Gruppen und Teilnehmern sind auf 100 Zeichen begrenzt (sonst 400), vorher war die Länge unbegrenzt
 - Login-Cookies tragen bei HTTPS das Attribut `Secure`; ohne TLS bleibt der Login im Heimnetz möglich
 - Vite auf 8.4.3 angehoben (vorher 8.0.1), schließt CVE-2026-140097 im Vite-Dev-Server
 
 ### Added
+- `POST /api/rooms` liefert `mail_queued`. Ging trotz eingegebener Adresse keine Mail raus, zeigt die Gruppe „Mail nicht gesendet, bitte Link kopieren“. Eingabefehler beim Anlegen zeigen die Meldung des Servers
 - `npm --prefix frontend test` für Unit-Tests mit `node --test`, ohne zusätzliche Abhängigkeit (#4)
 
 ### Changed

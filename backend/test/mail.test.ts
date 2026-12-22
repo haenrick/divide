@@ -38,7 +38,7 @@ test('eine neue Gruppe mit E-Mail löst genau eine Mail über den Taubenschlag a
     body: JSON.stringify({ name: 'Wandern <b>x</b>\nBcc: a@b.c', email: 'me@example.net' }),
   })
   assert.equal(res.status, 201)
-  const room = await res.json() as { room_token: string }
+  const room = await res.json() as { room_token: string; mail_queued: boolean }
 
   const mail = await received
   assert.equal(mail.url, '/api/emails')
@@ -46,8 +46,14 @@ test('eine neue Gruppe mit E-Mail löst genau eine Mail über den Taubenschlag a
   assert.equal(mail.idempotencyKey, `room-${room.room_token}`)
   assert.equal(mail.body.to, 'me@example.net')
   assert.equal(mail.body.from, 'DIVIDE <noreply@divide-it.app>')
-  assert.ok(!/[\r\n]/.test(mail.body.subject), 'Betreff ohne Zeilenumbruch')
-  assert.ok(mail.body.html.includes('Wandern &lt;b&gt;x&lt;/b&gt;'), 'Name ist escaped')
+  assert.equal(room.mail_queued, true)
+  assert.equal(mail.body.subject, 'DIVIDE // dein link zur gruppe')
+  for (const part of [mail.body.subject, mail.body.text, mail.body.html]) {
+    assert.doesNotMatch(part, /Wandern|Bcc|a@b\.c/, 'Gruppenname steht nirgends in der Mail')
+  }
+  for (const part of [mail.body.text, mail.body.html]) {
+    assert.ok(part.includes('Du hast das nicht angefordert? Dann ignoriere diese Mail.'))
+  }
   assert.ok(mail.body.html.includes(`https://divide.example/#/r/${room.room_token}`))
   assert.ok(mail.body.text.includes(`https://divide.example/#/r/${room.room_token}`))
 })

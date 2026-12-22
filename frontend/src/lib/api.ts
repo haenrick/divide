@@ -2,6 +2,7 @@ const BASE = '/api'
 
 export type AppConfig = { mode: 'selfhosted' | 'saas' }
 export type Activity = { id: number; name: string; room_token?: string; expires_at?: string; created_at: string }
+export type CreatedRoom = Activity & { mail_queued: boolean }
 export type Participant = { id: number; activity_id: number; name: string }
 export type Expense = { id: number; activity_id: number; paid_by: number; paid_by_name: string; amount: number; description: string; created_at: string }
 export type Balance = { id: number; name: string; paid: number; share: number; net: number }
@@ -10,6 +11,14 @@ export type Balances = { balances: Balance[]; settlements: Settlement[]; total: 
 export type AdminActivity = Activity & { participant_count: number; expense_count: number; total: number }
 
 export class AuthError extends Error {}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 
 // Im saas-Modus identifiziert der Room-Token die aktive Gruppe gegenüber dem
 // Backend (siehe requireRoomToken in backend/src/index.ts).
@@ -38,7 +47,7 @@ async function req<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   })
   if (res.status === 401) throw new AuthError('Nicht eingeloggt')
-  if (!res.ok) throw new Error(errorMessage(await res.text()))
+  if (!res.ok) throw new ApiError(res.status, errorMessage(await res.text()))
   return res.json()
 }
 
@@ -51,7 +60,7 @@ export const api = {
     logout: ()                 => req<void>('/logout', { method: 'POST' }),
   },
   rooms: {
-    create: (name: string, email?: string) => req<Activity>('/rooms', { method: 'POST', body: JSON.stringify({ name, email }) }),
+    create: (name: string, email?: string) => req<CreatedRoom>('/rooms', { method: 'POST', body: JSON.stringify({ name, email }) }),
     get:    (token: string) => req<Activity>(`/rooms/${token}`),
   },
   activities: {
