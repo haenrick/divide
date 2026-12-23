@@ -28,10 +28,19 @@ fi
 echo "── Konfiguration ──────────────────────────────"
 echo ""
 
-read -rp "  Passwort für die App: " PASSWORD
+# Vom Terminal lesen: bei "curl ... | bash" ist stdin das Skript selbst.
+no_tty() {
+  echo "[!] Kein Terminal für die Eingabe gefunden. Abbruch." >&2
+  exit 1
+}
+
+PASSWORD=""
+while [ -z "$PASSWORD" ]; do
+  read -rp "  Passwort für die App: " PASSWORD </dev/tty || no_tty
+done
 echo ""
 
-read -rp "  Port [3050]: " PORT
+read -rp "  Port [3050]: " PORT </dev/tty || no_tty
 PORT="${PORT:-3050}"
 echo ""
 
@@ -44,6 +53,9 @@ mkdir -p "$INSTALL_DIR" && cd "$INSTALL_DIR"
 
 # ── .env schreiben ───────────────────────────────────────────────────────────
 
+# Secrets nur für den Besitzer lesbar
+touch .env
+chmod 600 .env
 cat > .env << EOF
 PASSWORD=${PASSWORD}
 JWT_SECRET=${JWT_SECRET}
