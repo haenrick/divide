@@ -11,7 +11,7 @@ type Env = Record<string, string | undefined>
 const MODES = ['selfhosted', 'saas'] as const
 const MIN_SECRET_LENGTH = 32
 const SECRET_PLACEHOLDERS = ['dev-secret', 'langer-zufaelliger-string-hier-einsetzen', 'langer-zufaelliger-string']
-const PASSWORD_PLACEHOLDERS = ['geheim', 'dein-passwort']
+const PASSWORD_PLACEHOLDERS = ['geheim', 'dein-passwort', 'anderes-passwort-als-oben']
 
 export function validateConfig(env: Env): { errors: string[]; config: Config | null } {
   const errors: string[] = []
@@ -40,6 +40,10 @@ export function validateConfig(env: Env): { errors: string[]; config: Config | n
     } else if (PASSWORD_PLACEHOLDERS.includes(password)) {
       errors.push('PASSWORD ist ein bekannter Platzhalter – ein eigenes Passwort in .env eintragen')
     }
+  }
+
+  if (env.ADMIN_PASSWORD && PASSWORD_PLACEHOLDERS.includes(env.ADMIN_PASSWORD)) {
+    errors.push('ADMIN_PASSWORD ist ein bekannter Platzhalter – ein eigenes Passwort in .env eintragen')
   }
 
   if (errors.length || !mode) return { errors, config: null }

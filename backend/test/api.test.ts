@@ -8,6 +8,8 @@ process.env.NODE_ENV = 'test'
 process.env.MODE = 'saas'
 process.env.JWT_SECRET = 'test-secret-at-least-32-characters'
 process.env.ADMIN_PASSWORD = 'admin-pw'
+process.env.UMAMI_SCRIPT_URL = 'https://umami.divide-it.app/script.js'
+process.env.UMAMI_WEBSITE_ID = 'test-website'
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'divide-')), 'test.db')
 
 const { default: app } = await import('../src/index.ts')

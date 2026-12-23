@@ -16,6 +16,8 @@
   let isAdminRoute = $state(window.location.hash.replace('#', '') === '/admin')
   window.addEventListener('hashchange', () => {
     isAdminRoute = window.location.hash.replace('#', '') === '/admin'
+    // Ein schon geladenes fremdes Skript darf die Admin-Seite nicht sehen
+    if (isAdminRoute && umamiLoaded) window.location.reload()
   })
 
   // ─── Selfhosted: Auth prüfen ───────────────────────────────────────────────
@@ -75,12 +77,19 @@
 
   // ─── Init ─────────────────────────────────────────────────────────────────
 
-  // Analytics nur im saas-Modus, selfhosted-Instanzen senden nichts nach außen
-  function loadUmami() {
+  // Analytics nur, wenn der Betreiber sie einrichtet, und nie auf der Admin-Seite
+  let umamiLoaded = false
+
+  $effect(() => {
+    if (appConfig?.umami && !isAdminRoute && !umamiLoaded) loadUmami(appConfig.umami)
+  })
+
+  function loadUmami(umami: { src: string; websiteId: string }) {
+    umamiLoaded = true
     const script = document.createElement('script')
     script.defer = true
-    script.src = 'https://umami.divide-it.app/script.js'
-    script.dataset.websiteId = '2696df06-4443-492f-b411-b617a2caabda'
+    script.src = umami.src
+    script.dataset.websiteId = umami.websiteId
     // Der Hash enthält den Room-Token und damit den Zugang zur Gruppe
     script.dataset.excludeHash = 'true'
     document.head.appendChild(script)
@@ -91,7 +100,6 @@
       appConfig = cfg
 
       if (cfg.mode === 'saas') {
-        loadUmami()
         // Hash-Routing initialisieren
         await loadFromHash()
         window.addEventListener('hashchange', loadFromHash)

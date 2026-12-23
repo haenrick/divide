@@ -2,12 +2,14 @@ import { Hono } from 'hono'
 import type { Context, Next } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
+import { bodyLimit } from 'hono/body-limit'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { secureHeaders } from 'hono/secure-headers'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { setCookie, getCookie, deleteCookie } from 'hono/cookie'
 import { sign, verify } from 'hono/jwt'
 import { mkdirSync } from 'fs'
-import { randomBytes, createHash, timingSafeEqual } from 'crypto'
+import { randomBytes, createHash, createHmac, timingSafeEqual } from 'crypto'
 import { join, dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { config } from 'dotenv'
@@ -48,11 +50,27 @@ function safeEqual(a: string, b: string) {
   return timingSafeEqual(ha, hb)
 }
 
+// X-Forwarded-For kann jeder Client selbst setzen. Er zählt nur, wenn ein Proxy
+// davor steht: standardmäßig im saas-Modus, sonst mit TRUST_PROXY=1.
+const TRUST_PROXY = process.env.TRUST_PROXY
+  ? ['1', 'true'].includes(process.env.TRUST_PROXY)
+  : MODE === 'saas'
+
+// Adresse der Verbindung; ohne echten Socket (Tests) 'local'
+function socketIp(c: Context) {
+  try {
+    const address = getConnInfo(c).remote.address
+    return address ? ipKey(address) : 'local'
+  } catch {
+    return 'local'
+  }
+}
+
 // Einfaches In-Memory-Rate-Limit (ein Prozess). Hinter einem Reverse-Proxy zählt
 // der letzte X-Forwarded-For-Eintrag, den der Proxy selbst angehängt hat.
 function clientIp(c: Context) {
-  const xff = c.req.header('x-forwarded-for')
-  return xff ? ipKey(xff.split(',').pop()!) : 'local'
+  const xff = TRUST_PROXY ? c.req.header('x-forwarded-for') : undefined
+  return xff ? ipKey(xff.split(',').pop()!) : socketIp(c)
 }
 
 function rateLimit(name: string, limit: number, windowMs: number) {
@@ -112,10 +130,34 @@ async function readJsonObject(c: Context): Promise<Record<string, unknown> | nul
   return body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
 }
 
-// Security-Header für API, statische Dateien und Fehlerantworten. Umami nur im
-// saas-Modus, selfhosted lädt nichts von außen. Bewusst ohne
+// Obergrenzen je Gruppe, damit niemand Platte oder Prozess füllen kann
+const MAX_PARTICIPANTS = 100
+const MAX_EXPENSES = 2000
+const MAX_BODY_BYTES = 16 * 1024
+
+// Umami ist aus, solange nicht beide Werte gesetzt sind (nur saas)
+function umamiConfig() {
+  const src = process.env.UMAMI_SCRIPT_URL
+  const websiteId = process.env.UMAMI_WEBSITE_ID
+  if (MODE !== 'saas' || !src || !websiteId) return null
+  try {
+    const url = new URL(src)
+    if (url.protocol === 'https:') return { src: url.href, websiteId, origin: url.origin }
+  } catch {}
+  console.warn('[DIVIDE] WARNUNG: UMAMI_SCRIPT_URL ist keine https-Adresse, Statistik bleibt aus')
+  return null
+}
+const umami = umamiConfig()
+
+// Sitzungen an das aktuelle Passwort binden: nach einem Wechsel sind alte ungültig
+function passwordVersion(password: string, secret: string) {
+  return createHmac('sha256', secret).update(password).digest('hex').slice(0, 16)
+}
+
+// Security-Header für API, statische Dateien und Fehlerantworten. Fremde Quellen
+// nur für eine eingerichtete Statistik. Bewusst ohne
 // upgrade-insecure-requests und HSTS nur bei HTTPS: selfhosted läuft teils ohne TLS.
-const UMAMI = MODE === 'saas' ? ['https://umami.divide-it.app'] : []
+const UMAMI = umami ? [umami.origin] : []
 const securityHeaders = (strictTransportSecurity: string | false) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"],
@@ -145,23 +187,46 @@ app.use('*', cors({
   credentials: true,
 }))
 
+app.use('/api/*', bodyLimit({
+  maxSize: MAX_BODY_BYTES,
+  onError: (c) => c.json({ error: 'Anfrage ist zu groß' }, 413),
+}))
+
+// POST-Bodys nur als application/json: Fremde Seiten derselben Site könnten sonst
+// ohne Preflight mit dem Cookie des Nutzers schreiben. Logout hat keinen Inhalt.
+app.use('/api/*', async (c, next) => {
+  if (c.req.method !== 'POST' || c.req.path.endsWith('/logout')) return next()
+  const type = c.req.header('content-type')?.split(';')[0].trim().toLowerCase()
+  if (type !== 'application/json') return c.json({ error: 'Content-Type muss application/json sein' }, 415)
+  await next()
+})
+
+const writeLimit = rateLimit('write', 300, 10 * 60_000)
+app.post('/api/activities/:id/participants', writeLimit)
+app.post('/api/activities/:id/expenses', writeLimit)
+
 // Beim Start abgelaufene Rooms löschen, danach täglich
 cleanupExpiredRooms()
 setInterval(cleanupExpiredRooms, 24 * 60 * 60 * 1000).unref()
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
-app.get('/api/config', (c) => c.json({ mode: MODE }))
+app.get('/api/config', (c) => c.json({
+  mode: MODE,
+  umami: umami ? { src: umami.src, websiteId: umami.websiteId } : null,
+}))
 
 // ─── Auth (nur selfhosted) ───────────────────────────────────────────────────
 
 if (CONFIG.mode === 'selfhosted') {
   const { password: PASSWORD, jwtSecret: USER_SECRET } = CONFIG
 
+  const version = passwordVersion(PASSWORD, USER_SECRET)
+
   app.post('/api/login', async (c) => {
-    const { password } = await c.req.json().catch(() => ({ password: '' }))
+    const password = String((await readJsonObject(c))?.password ?? '')
     if (!safeEqual(password, PASSWORD)) return c.json({ error: 'Falsches Passwort' }, 401)
-    const token = await sign({ sub: 'user', exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30 }, USER_SECRET)
+    const token = await sign({ sub: 'user', v: version, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30 }, USER_SECRET)
     setCookie(c, 'token', token, { httpOnly: true, secure: isHttps(c), sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30 })
     return c.json({ ok: true })
   })
@@ -176,23 +241,26 @@ if (CONFIG.mode === 'selfhosted') {
     const token = getCookie(c, 'token')
     if (!token) return c.json({ error: 'Nicht eingeloggt' }, 401)
     try {
-      await verify(token, USER_SECRET, 'HS256')
-      await next()
+      const payload = await verify(token, USER_SECRET, 'HS256')
+      if (payload.sub !== 'user' || payload.v !== version) throw new Error('outdated')
     } catch {
       return c.json({ error: 'Session abgelaufen' }, 401)
     }
+    await next()
   })
 }
 
 // ─── Admin (Übersicht über alle Gruppen, unabhängig vom MODE) ────────────────
 // Eigenes Passwort/JWT, getrennt von der normalen Auth bzw. den Room-Tokens.
 
+const adminVersion = ADMIN_PASSWORD && JWT_SECRET ? passwordVersion(ADMIN_PASSWORD, JWT_SECRET) : ''
+
 app.post('/api/admin/login', async (c) => {
   // validateConfig erzwingt JWT_SECRET, sobald ADMIN_PASSWORD gesetzt ist
   if (!ADMIN_PASSWORD || !JWT_SECRET) return c.json({ error: 'Admin-Zugang nicht konfiguriert' }, 503)
-  const { password } = await c.req.json().catch(() => ({ password: '' }))
+  const password = String((await readJsonObject(c))?.password ?? '')
   if (!safeEqual(password, ADMIN_PASSWORD)) return c.json({ error: 'Falsches Passwort' }, 401)
-  const token = await sign({ sub: 'admin', exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12 }, JWT_SECRET)
+  const token = await sign({ sub: 'admin', v: adminVersion, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12 }, JWT_SECRET)
   setCookie(c, 'admin_token', token, { httpOnly: true, secure: isHttps(c), sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 12 })
   return c.json({ ok: true })
 })
@@ -208,23 +276,20 @@ app.use('/api/admin/*', async (c, next) => {
   if (!token || !JWT_SECRET) return c.json({ error: 'Nicht eingeloggt' }, 401)
   try {
     const payload = await verify(token, JWT_SECRET, 'HS256')
-    if (payload.sub !== 'admin') throw new Error('not admin')
-    await next()
+    if (payload.sub !== 'admin' || payload.v !== adminVersion) throw new Error('not admin')
   } catch {
     return c.json({ error: 'Session abgelaufen' }, 401)
   }
+  await next()
 })
 
 app.get('/api/admin/activities', (c) => {
   const activities = db.prepare(`
     SELECT a.*,
-      COUNT(DISTINCT p.id) as participant_count,
-      COUNT(DISTINCT e.id) as expense_count,
-      COALESCE(SUM(e.amount), 0) as total
+      (SELECT COUNT(*) FROM participants p WHERE p.activity_id = a.id) as participant_count,
+      (SELECT COUNT(*) FROM expenses e WHERE e.activity_id = a.id) as expense_count,
+      (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE e.activity_id = a.id) as total
     FROM activities a
-    LEFT JOIN participants p ON p.activity_id = a.id
-    LEFT JOIN expenses e ON e.activity_id = a.id
-    GROUP BY a.id
     ORDER BY a.created_at DESC
   `).all()
   return c.json(activities)
@@ -367,6 +432,8 @@ app.post('/api/activities/:id/participants', async (c) => {
   const parsed = parseName(body.name)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   const { name } = parsed
+  const { n } = db.prepare('SELECT COUNT(*) as n FROM participants WHERE activity_id = ?').get(activity_id) as { n: number }
+  if (n >= MAX_PARTICIPANTS) return c.json({ error: `Höchstens ${MAX_PARTICIPANTS} Teilnehmer pro Gruppe` }, 409)
   const result = db.prepare('INSERT INTO participants (activity_id, name) VALUES (?, ?)').run(activity_id, name)
   return c.json(db.prepare('SELECT * FROM participants WHERE id = ?').get(result.lastInsertRowid), 201)
 })
@@ -397,6 +464,8 @@ app.post('/api/activities/:id/expenses', async (c) => {
   if (typeof description !== 'string' || description.length > 200) return c.json({ error: 'Ungültige Ausgabe' }, 400)
   const payer = db.prepare('SELECT id FROM participants WHERE id = ? AND activity_id = ?').get(paid_by, activity_id)
   if (!payer) return c.json({ error: 'Zahler gehört nicht zu dieser Gruppe' }, 400)
+  const { n } = db.prepare('SELECT COUNT(*) as n FROM expenses WHERE activity_id = ?').get(activity_id) as { n: number }
+  if (n >= MAX_EXPENSES) return c.json({ error: `Höchstens ${MAX_EXPENSES} Ausgaben pro Gruppe` }, 409)
   const result = db.prepare(
     'INSERT INTO expenses (activity_id, paid_by, amount, description) VALUES (?, ?, ?, ?)'
   ).run(activity_id, paid_by, amount, description)
