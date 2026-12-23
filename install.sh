@@ -34,9 +34,15 @@ no_tty() {
   exit 1
 }
 
-PASSWORD=""
-while [ -z "$PASSWORD" ]; do
-  read -rp "  Passwort für die App: " PASSWORD </dev/tty || no_tty
+# IFS= und -r: Passwort unverändert übernehmen. Ein ' ließe sich in .env nicht sicher quoten.
+while true; do
+  IFS= read -rp "  Passwort für die App: " PASSWORD </dev/tty || no_tty
+  case "$PASSWORD" in
+    "")      echo "  [!] Das Passwort darf nicht leer sein." ;;
+    *"'"*)   echo "  [!] Bitte kein einfaches Anführungszeichen (') verwenden." ;;
+    *'\')    echo "  [!] Das Passwort darf nicht mit einem Backslash enden." ;;
+    *)       break ;;
+  esac
 done
 echo ""
 
@@ -57,7 +63,7 @@ mkdir -p "$INSTALL_DIR" && cd "$INSTALL_DIR"
 touch .env
 chmod 600 .env
 cat > .env << EOF
-PASSWORD=${PASSWORD}
+PASSWORD='${PASSWORD}'
 JWT_SECRET=${JWT_SECRET}
 PORT=${PORT}
 EOF
