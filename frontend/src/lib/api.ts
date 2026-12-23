@@ -1,6 +1,6 @@
 const BASE = '/api'
 
-export type AppConfig = { mode: 'selfhosted' | 'saas' }
+export type AppConfig = { mode: 'selfhosted' | 'saas'; umami: { src: string; websiteId: string } | null }
 export type Activity = { id: number; name: string; room_token?: string; expires_at?: string; created_at: string }
 export type CreatedRoom = Activity & { mail_queued: boolean }
 export type Participant = { id: number; activity_id: number; name: string }

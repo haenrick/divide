@@ -48,6 +48,13 @@ case "$DB_DIR/" in
     ;;
 esac
 
+# Entzieht node sich selbst die Schreibrechte, darf das beim nächsten Start nicht
+# zum Lauf als root führen: als node die eigenen Rechte wiederherstellen.
+su-exec node chmod u+rwx "$DB_DIR" 2>/dev/null || true
+for f in "$DB_FILE" "$DB_FILE-wal" "$DB_FILE-shm" "$DB_FILE-journal"; do
+  [ ! -e "$f" ] || su-exec node chmod u+rw "$f" 2>/dev/null || true
+done
+
 # Entscheidend ist, ob node die Datenbank wirklich schreiben kann. SQLite braucht
 # dafür auch Schreibrechte im Verzeichnis (-wal, -shm).
 if su-exec node sh -c '

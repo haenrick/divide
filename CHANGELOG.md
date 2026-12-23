@@ -7,7 +7,21 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ## [Unreleased]
 
+### Beim Update beachten
+- Umami ist jetzt aus, bis `UMAMI_SCRIPT_URL` und `UMAMI_WEBSITE_ID` in `.env` stehen
+- Selfhosted hinter einem Reverse-Proxy: `TRUST_PROXY=1` setzen
+- Alle bestehenden Anmeldungen laufen einmal ab
+- Ein Platzhalter als `ADMIN_PASSWORD` verhindert den Start
+
 ### Security
+- Höchstens 100 Teilnehmer und 2000 Ausgaben pro Gruppe, 300 Schreibzugriffe je 10 Minuten und Adresse
+- API-Anfragen über 16 KB werden abgelehnt, POST nur noch als `application/json`
+- `X-Forwarded-For` zählt nur hinter einem Proxy (saas oder `TRUST_PROXY=1`)
+- Sitzungen enden beim Passwortwechsel
+- Umami wird nie auf der Admin-Seite geladen und erhält keine Beträge mehr
+- Die Admin-Übersicht rechnet Summen nicht mehr mal Teilnehmerzahl
+- Entrypoint stellt eigene Dateirechte wieder her, statt als root weiterzulaufen
+- GitHub Actions sind auf Commits festgelegt
 - Umami erhält Adressen ohne den Teil nach `#`. Vorher landete beim Öffnen eines geteilten Links der Room-Token in der Statistik
 - Security-Header für API und Frontend: Content-Security-Policy (Skripte nur von der eigenen Adresse, im saas-Modus zusätzlich Umami), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. HSTS nur bei HTTPS, ohne `includeSubDomains`
 - Der Container läuft als Benutzer `node` (UID 1000) statt als root. Bestehende Volumes werden beim Start automatisch übergeben, `docker compose pull && docker compose up -d` genügt. Ist das nicht möglich (z. B. NFS mit `root_squash`), läuft DIVIDE mit einer Warnung weiter als root. Ein gesetztes `user:` wird respektiert
